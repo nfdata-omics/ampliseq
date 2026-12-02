@@ -16,6 +16,9 @@ process PICRUST {
 
     output:
     path("all_output/*") , emit: outfolder
+    path("EC_pred_metagenome_unstrat_descrip.tsv")    , emit: ec_pred
+    path("KO_pred_metagenome_unstrat_descrip.tsv")    , emit: ko_pred
+    path("METACYC_path_abun_unstrat_descrip.tsv")     , emit: meta_pred
     path("*_descrip.tsv"), emit: pathways
     path "versions.yml"  , emit: versions_picrust, topic: versions
     path "*.args.txt"    , emit: args

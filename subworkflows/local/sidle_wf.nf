@@ -117,4 +117,5 @@ workflow SIDLE_WF {
     table_tsv      = SIDLE_TABLERECON.out.tsv
     tree_nwk       = SIDLE_TREERECON.out.nwk
     tree_qza       = SIDLE_TREERECON.out.qza
+    db_seq         = ch_db_sequences
 }

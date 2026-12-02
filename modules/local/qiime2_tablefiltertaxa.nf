@@ -15,6 +15,7 @@ process QIIME2_TABLEFILTERTAXA {
     output:
     path("filtered-table.qza"), emit: qza
     path("filtered-table.tsv"), emit: tsv
+    path("feature-table.tsv"),  emit: feature_tsv
     path "versions.yml"       , emit: versions_qiime2_tablefiltertaxa, topic: versions
 
     script:
@@ -51,6 +52,8 @@ process QIIME2_TABLEFILTERTAXA {
         -o table/feature-table.tsv  \\
         --to-tsv
     cp table/feature-table.tsv filtered-table.tsv
+    cp table/feature-table.tsv feature-table.tsv
+    
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
