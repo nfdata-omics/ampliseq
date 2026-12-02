@@ -27,6 +27,7 @@ workflow QIIME2_ANCOM {
 
     main:
     ch_taxlevel = channel.of( tax_agglom_min..tax_agglom_max )
+    ch_diff = Channel.empty() // downstream nf analysis
 
     //Filter ASV table to get rid of samples that have no metadata values
     ch_metadata
@@ -121,4 +122,25 @@ workflow QIIME2_ANCOM {
     ancombc_formula = ancombc_formula ? ANCOMBC_FORMULA_ASV.out.da_barplot.mix(ANCOMBC_FORMULA_TAX.out.da_barplot) : channel.empty()
     ancombc2  = params.ancombc2 ? QIIME2_ANCOMBC2_ASV.out.plot.mix(QIIME2_ANCOMBC2_TAX.out.plot) : channel.empty()
     ancombc2_formula = ancombc2_formula ? ANCOMBC2_FORMULA_ASV.out.plot.mix(ANCOMBC2_FORMULA_TAX.out.plot) : channel.empty()
+    ancom_diff = params.ancombc ? QIIME2_ANCOMBC_TAX.out.differentials
+        .filter { it.toString().contains('Category-condition-') }
+        .collect()
+        .map { conditionDirs ->
+            def session_name = params.session_name ?: workflow.sessionId
+            def parent_dir = file("${workDir}/${session_name}_diff")
+            parent_dir.mkdirs()
+            
+            conditionDirs.each { sourceDir ->
+                 println "Processing: ${sourceDir.name}"
+                
+                // Usar file() de Nextflow en lugar de new File()
+                def targetDir = file("${parent_dir}/${sourceDir.name}")
+                
+                // Copiar directorio completo
+                sourceDir.copyTo(targetDir)
+            }
+             println "Final dir: ${parent_dir.list().join(', ')}"
+             return parent_dir
+        }
+         .view { "Differentials dir: $it" } : Channel.empty()
 }

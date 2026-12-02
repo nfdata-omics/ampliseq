@@ -121,6 +121,7 @@ workflow DADA2_TAXONOMY_WF {
     }
 
     emit:
-    cut_tax  = params.cut_dada_ref_taxonomy ? CUTADAPT_TAXONOMY.out.log : [[],[]]
-    tax      = ch_dada2_tax
+    cut_tax         = params.cut_dada_ref_taxonomy ? CUTADAPT_TAXONOMY.out.log : [[],[]]
+    tax             = ch_dada2_tax
+    tax_species     = ch_dada2_addspecies_tsv   // for downstream analysis
 }

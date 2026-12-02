@@ -75,6 +75,12 @@ include { FILTER_CLUSTERS               } from '../modules/local/filter_clusters
 include { HMMER_HMMEXTRACT              } from '../modules/local/hmmer/hmmextract'
 
 //
+// NFDATA
+//
+include { SIDLE_PICRUSTPREP            } from '../modules/local/sidle_picrustprep'
+include { NFDATA_DOWNSTREAM_WORKFLOW   } from '../subworkflows/local/nfdata_downstream_workflow'
+
+//
 // SUBWORKFLOW: Consisting of a mix of local and nf-core/modules
 //
 
@@ -123,6 +129,10 @@ workflow AMPLISEQ {
     ch_tax_for_robject = channel.empty()
     ch_versions        = channel.empty()
     ch_multiqc_files   = channel.empty()
+    ko_pred_ch    = Channel.empty()
+    ec_pred_ch    = Channel.empty()
+    ancom_diff_ch = Channel.empty()
+    rel_abund_ch  = Channel.empty()
 
     //
     // INPUT AND VARIABLES
@@ -576,6 +586,8 @@ workflow AMPLISEQ {
         // forward results to downstream analysis if multi region
         ch_dada2_asv = SIDLE_WF.out.table_tsv
         ch_dada2_fasta = channel.empty()
+        tax_species = SIDLE_WF.out.tax_tsv
+        tree_nwk    = SIDLE_WF.out.tree_nwk
         // Any ASV postprocessing is not allowed:
         // - solved by '!params.multiregion' for vsearch_cluster, FILTER_SAMPLES, filter_ssu, min_len_asv, max_len_asv, filter_codons
         // - solved in 'subworkflows/local/utils_nfcore_ampliseq_pipeline/main.nf': cut_its
@@ -747,6 +759,7 @@ workflow AMPLISEQ {
             params.dada_assign_chunksize
         ).tax.set { ch_dada2_tax }
         ch_tax_for_robject = ch_tax_for_robject.mix ( ch_dada2_tax.map { it -> [ "dada2", file(it) ] } )
+        tax_species = DADA2_TAXONOMY_WF.out.tax_species
     } else {
         ch_dada2_tax = channel.empty()
     }
@@ -988,6 +1001,7 @@ workflow AMPLISEQ {
             ch_asv = QIIME2_TABLEFILTERTAXA.out.qza
             ch_seq = QIIME2_SEQFILTERTABLE.out.qza
             ch_tsv = QIIME2_TABLEFILTERTAXA.out.tsv
+            feature_ch = QIIME2_TABLEFILTERTAXA.out.feature_tsv
         } else {
             ch_asv = QIIME2_INASV.out.qza
             ch_seq = QIIME2_INSEQ.out.qza
@@ -996,6 +1010,7 @@ workflow AMPLISEQ {
         //Export various ASV tables
         if (!params.skip_abundance_tables) {
             QIIME2_EXPORT ( ch_asv, ch_seq, ch_tax, ch_qiime2_tax, ch_dada2_tax, ch_pplace_tax, ch_sintax_tax, ch_vsearch_lca_tax, tax_agglom_min, tax_agglom_max )
+            rel_abund_ch = QIIME2_EXPORT.out.rel_abund
         }
 
         if (!params.skip_barplot) {
@@ -1039,6 +1054,7 @@ workflow AMPLISEQ {
                 params.skip_diversity_indices,
                 params.diversity_rarefaction_depth
             )
+            tree_nwk    = params.multiregion ? SIDLE_WF.out.tree_nwk : QIIME2_DIVERSITY.out.tree_nwk
         }
 
         //Perform ANCOM and ANCOMBC tests
@@ -1053,6 +1069,7 @@ workflow AMPLISEQ {
                 params.ancombc_formula,
                 params.ancombc2_formula
             )
+            ancom_diff_ch = QIIME2_ANCOM.out.ancom_diff
         }
     } else {
         ch_tsv = ch_dada2_asv
@@ -1062,8 +1079,15 @@ workflow AMPLISEQ {
     // MODULE: Predict functional potential of a bacterial community from marker genes with Picrust2
     //
     if ( params.picrust ) {
-        if ( run_qiime2 && !params.skip_abundance_tables && ( params.dada_ref_taxonomy || params.qiime_ref_taxonomy || params.qiime_ref_tax_custom || params.classifier || params.sintax_ref_taxonomy || params.sintax_ref_tax_custom || params.vsearch_lca_ref_taxonomy || params.vsearch_lca_ref_tax_custom || params.kraken2_ref_taxonomy || params.kraken2_ref_tax_custom ) && !params.skip_taxonomy ) {
+        if ( params.multiregion ) {
+            SIDLE_PICRUSTPREP ( SIDLE_WF.out.table_tsv, SIDLE_WF.out.db_seq )
+            PICRUST ( SIDLE_PICRUSTPREP.out.fasta, SIDLE_PICRUSTPREP.out.table, "SIDLE", "This Picrust2 analysis is based on SIDLE reconstructed features, each represented by its first reference sequence" )
+            ko_pred_ch = PICRUST.out.ko_pred
+            ec_pred_ch = PICRUST.out.ec_pred
+        } else if ( run_qiime2 && !params.skip_abundance_tables && !params.ITS && ( params.dada_ref_taxonomy || params.qiime_ref_taxonomy || params.qiime_ref_tax_custom || params.classifier || params.sintax_ref_taxonomy || params.sintax_ref_tax_custom || params.vsearch_lca_ref_taxonomy || params.vsearch_lca_ref_tax_custom || params.kraken2_ref_taxonomy || params.kraken2_ref_tax_custom ) && !params.skip_taxonomy ) {
             PICRUST ( QIIME2_EXPORT.out.abs_fasta, QIIME2_EXPORT.out.abs_tsv, "QIIME2", "This Picrust2 analysis is based on filtered reads from QIIME2" )
+            ko_pred_ch = PICRUST.out.ko_pred
+            ec_pred_ch = PICRUST.out.ec_pred
         } else {
             PICRUST ( ch_fasta, ch_dada2_asv, "DADA2", "This Picrust2 analysis is based on unfiltered reads from DADA2" )
         }
@@ -1106,6 +1130,28 @@ workflow AMPLISEQ {
             run_qiime2
         )
     }
+
+    //
+    // SUBWORKFLOW: AMPLISEQ DOWNSTREAM ANALYSIS
+    //
+
+    NFDATA_DOWNSTREAM_WORKFLOW (
+        ch_metadata,
+        feature_ch,
+        ko_pred_ch,
+        ec_pred_ch,
+        ancom_diff_ch,
+        //abund_ch,
+        rel_abund_ch,
+        ch_dada2_asv,
+        //ch_dada2_tax,
+        params.multiregion ? tax_species : ch_dada2_tax,
+        tax_species,
+        tree_nwk
+    )
+    ch_versions = ch_versions.mix(NFDATA_DOWNSTREAM_WORKFLOW.out.versions)
+    ch_phyloseq_rds = NFDATA_DOWNSTREAM_WORKFLOW.out.phyloseq_rds
+
 
     //
     // Collate and save software versions
@@ -1271,10 +1317,45 @@ workflow AMPLISEQ {
         file("${params.metadata}").copyTo("${params.outdir}/input")
     }
 
+    if (!params.ITS) {
+        workflow.onComplete {
+            copyPicrustRds()
+            // if (workflow.success) {
+            // println "Pipeline completed succesfully. Copying KEGG/EC rds files"
+
+            // def rds_kegg = "${params.outdir}/nfdata/picrust/heatmaps/temp_kegg_categories_mapping.rds"
+            // def rds_ec   = "${params.outdir}/nfdata/picrust/heatmaps/temp_ec_class_mapping.rds"
+
+            // def kegg_dest = "/facility/nfdata-omics/reference/microbiome/picrust/kegg_categories_mapping.rds"
+            // def ec_dest   = "/facility/nfdata-omics/reference/microbiome/picrust/ec_class_mapping.rds"
+
+            // [ "cp", rds_kegg, kegg_dest ].execute().waitFor()
+            // [ "cp", rds_ec,   ec_dest   ].execute().waitFor()
+            // } 
+        }
+    }
+
     emit:
     multiqc_report = ch_multiqc_report_list      // MULTIQC.out.report.toList() // channel: /path/to/multiqc_report.html
     versions       = ch_versions                 // channel: [ path(versions.yml) ]
+
 }
+
+def copyPicrustRds() {
+    if (workflow.success) {
+        println "Pipeline completed succesfully. Copying KEGG/EC rds files"
+
+        def rds_kegg = "${params.outdir}/nfdata/picrust/heatmaps/temp_kegg_categories_mapping.rds"
+        def rds_ec   = "${params.outdir}/nfdata/picrust/heatmaps/temp_ec_class_mapping.rds"
+
+        def kegg_dest = "/facility/nfdata-omics/reference/microbiome/picrust/kegg_categories_mapping.rds"
+        def ec_dest   = "/facility/nfdata-omics/reference/microbiome/picrust/ec_class_mapping.rds"
+
+        [ "cp", rds_kegg, kegg_dest ].execute().waitFor()
+        [ "cp", rds_ec,   ec_dest   ].execute().waitFor()
+    }
+}
+
 
 /*
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

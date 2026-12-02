@@ -53,4 +53,14 @@ workflow QIIME2_EXPORT {
     abs_fasta = QIIME2_EXPORT_ABSOLUTE.out.fasta
     abs_tsv   = QIIME2_EXPORT_ABSOLUTE.out.tsv
     rel_tsv   = QIIME2_EXPORT_RELASV.out.tsv
+    rel_abund = Channel.empty()
+        .mix(QIIME2_EXPORT_RELASV.out.tsv)
+        .mix(QIIME2_EXPORT_RELTAX.out.tsv.flatten())
+        .collect()
+        .map { files ->
+            def dir = file("${workDir}/rel-table-${workflow.sessionId}")
+            dir.mkdirs()
+            files.each { f -> f.copyTo(file("${dir}/${f.name}")) }
+            return dir
+        }
 }
